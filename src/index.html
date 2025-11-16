@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>ブログ記事チェックエンジン</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f5f5;
+      margin: 0;
+      padding: 0;
+    }
+    .container {
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 24px 20px;
+      background: #ffffff;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 8px;
+      text-align: center;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 16px 0 8px;
+    }
+    p {
+      font-size: 13px;
+      color: #555;
+      line-height: 1.6;
+      margin: 4px 0;
+    }
+    .actions {
+      margin-top: 24px;
+    }
+    button {
+      padding: 10px 14px;
+      font-size: 14px;
+      border: none;
+      border-radius: 4px;
+      background: #2563eb;
+      color: #ffffff;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    .secondary {
+      background: #6b7280;
+    }
+    .secondary:hover {
+      background: #4b5563;
+    }
+    .small {
+      margin-top: 12px;
+      font-size: 11px;
+      color: #777;
+      text-align: center;
+    }
+    .code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 11px;
+      background: #f3f4f6;
+      padding: 4px 6px;
+      border-radius: 4px;
+      white-space: pre-wrap;
+      text-align: left;
+      margin-top: 8px;
+    }
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      font-size: 13px;
+      font-family: inherit;
+      padding: 8px;
+      border-radius: 4px;
+      border: 1px solid #d1d5db;
+      resize: vertical;
+      min-height: 200px;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .toolbar span {
+      font-size: 12px;
+      color: #444;
+    }
+  </style>
+</head>
+<body>
+  <!-- ログイン前ビュー -->
+  <div class="container" id="authView">
+    <h1>ブログ記事チェックエンジン</h1>
+    <p>
+      この画面では、Cognito の Hosted UI を利用してログインします。<br />
+      「Cognitoでログイン」ボタンを押すと、認証画面に遷移します。
+    </p>
+
+    <div class="actions">
+      <button type="button" id="loginButton">Cognitoでログイン</button>
+    </div>
+
+    <div class="small">
+      <div>※ このページは CloudFront + S3 で静的ホスティングされています。</div>
+      <div class="code" id="debugAreaAuth"></div>
+    </div>
+  </div>
+
+  <!-- ログイン後ビュー -->
+  <div class="container" id="appView" style="display:none;">
+    <h1>ブログ記事チェックエンジン</h1>
+
+    <div class="toolbar">
+      <span id="welcomeText"></span>
+      <div>
+        <button type="button" id="logoutButton" class="secondary">ログアウト</button>
+      </div>
+    </div>
+
+    <h2>ブログ記事本文</h2>
+    <p>チェックしたい記事本文をここに貼り付けて、「記事をチェック」を押してください。</p>
+    <textarea id="blogText" placeholder="ここにブログ記事本文を貼り付け..."></textarea>
+
+    <div class="actions" style="margin-top:12px;">
+      <button type="button" id="checkButton">記事をチェック</button>
+    </div>
+
+    <h2>チェック結果</h2>
+    <div class="code" id="resultArea">まだチェックは実行されていません。</div>
+
+    <div class="small">
+      <div class="code" id="debugAreaApp"></div>
+    </div>
+  </div>
+
+  <script>
+    // ==== あなたの環境の設定 ====
+    const COGNITO_DOMAIN = "https://us-west-2b7kos0r0h.auth.us-west-2.amazoncognito.com"; // ドメイン名画面に表示されているもの
+    const CLIENT_ID = "6ftj8t2ktchfo97n3mbcgaslu4"; // App client ID
+    const REDIRECT_URI = "https://d39e0ofydvm3eh.cloudfront.net/"; // CloudFront のURL
+    const RESPONSE_TYPE = "code";
+    const SCOPE = "phone openid email";
+    const STORAGE_KEY = "blogCheckerTokens";
+    // ===========================
+
+    const authView = document.getElementById("authView");
+    const appView = document.getElementById("appView");
+    const debugAuth = document.getElementById("debugAreaAuth");
+    const debugApp = document.getElementById("debugAreaApp");
+    const welcomeText = document.getElementById("welcomeText");
+    const blogText = document.getElementById("blogText");
+    const resultArea = document.getElementById("resultArea");
+
+    function buildHostedLoginUrl() {
+      const params = new URLSearchParams({
+        client_id: CLIENT_ID,
+        response_type: RESPONSE_TYPE,
+        scope: SCOPE,
+        redirect_uri: REDIRECT_URI
+      });
+      return `${COGNITO_DOMAIN}/login?${params.toString()}`;
+    }
+
+    function buildLogoutUrl() {
+      const params = new URLSearchParams({
+        client_id: CLIENT_ID,
+        logout_uri: REDIRECT_URI
+      });
+      return `${COGNITO_DOMAIN}/logout?${params.toString()}`;
+    }
+
+    document.getElementById("loginButton").addEventListener("click", () => {
+      window.location.href = buildHostedLoginUrl();
+    });
+
+    document.getElementById("logoutButton").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      window.location.href = buildLogoutUrl();
+    });
+
+    document.getElementById("checkButton").addEventListener("click", () => {
+      runBlogChecks();
+    });
+
+    async function exchangeCodeForToken(code) {
+      const tokenUrl = `${COGNITO_DOMAIN}/oauth2/token`;
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: CLIENT_ID,
+        code: code,
+        redirect_uri: REDIRECT_URI
+      });
+
+      const res = await fetch(tokenUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Token request failed: ${res.status} ${text}`);
+      }
+      return res.json();
+    }
+
+    function decodeJwt(token) {
+      const [, payload] = token.split(".");
+      const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+      const json = decodeURIComponent(
+        atob(base64)
+          .split("")
+          .map(c => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+          .join("")
+      );
+      return JSON.parse(json);
+    }
+
+    function saveTokens(tokens) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+    }
+
+    function loadTokens() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    }
+
+    function showAuthView(message) {
+      authView.style.display = "block";
+      appView.style.display = "none";
+      if (message) {
+        debugAuth.textContent = message;
+      }
+    }
+
+    function showAppView(idPayload, message) {
+      authView.style.display = "none";
+      appView.style.display = "block";
+      const email = idPayload.email || "(メール無し)";
+      welcomeText.textContent = `${email} としてログイン中`;
+      if (message) {
+        debugApp.textContent = message;
+      }
+    }
+
+    function clearQueryString() {
+      // クエリパラメータ付きで戻ってきた後、URLをクリーンにする
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, REDIRECT_URI);
+      }
+    }
+
+    // ブログ記事の簡易チェック
+    function runBlogChecks() {
+      const text = blogText.value || "";
+      const issues = [];
+
+      // 1. 文字数チェック
+      const length = text.length;
+      if (length === 0) {
+        issues.push("⚠ 本文が空です。");
+      } else {
+        issues.push(`・文字数: ${length} 文字`);
+        if (length > 3000) {
+          issues.push("⚠ 3000文字を超えています。読み手の負荷が高くなる可能性があります。");
+        } else if (length < 300) {
+          issues.push("ℹ 300文字未満です。ブログ記事としては少し短いかもしれません。");
+        }
+      }
+
+      // 2. 連続表現チェック（例: 「ですです」「ますます」など）
+      const patterns = [
+        { re: /ですです/g, msg: "⚠ 「ですです」が連続しています。タイポの可能性があります。" },
+        { re: /ますます/g, msg: "⚠ 「ますます」が連続しています。文脈によっては違和感があるかもしれません。" }
+      ];
+      patterns.forEach(p => {
+        if (p.re.test(text)) {
+          issues.push(p.msg);
+        }
+      });
+
+      // 3. 禁止/避けたい単語（例）
+      const ngWords = ["死ぬほど", "爆死", "クソ", "やばいくらい"];
+      const foundNg = ngWords.filter(w => text.includes(w));
+      if (foundNg.length > 0) {
+        issues.push("⚠ 強い表現が含まれています: " + foundNg.join(" / "));
+      }
+
+      if (issues.length === 0) {
+        resultArea.textContent = "問題は検出されませんでした。";
+      } else {
+        resultArea.textContent = issues.join("\n");
+      }
+    }
+
+    (async function init() {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get("code");
+      const error = params.get("error");
+
+      if (error) {
+        localStorage.removeItem(STORAGE_KEY);
+        showAuthView("エラーが返されました: " + error);
+        return;
+      }
+
+      // すでにトークンが保存されている場合はそれを使う
+      const stored = loadTokens();
+      if (!code && stored && stored.id_token) {
+        try {
+          const idPayload = decodeJwt(stored.id_token);
+          showAppView(idPayload, "既存のログイン状態を復元しました。");
+          return;
+        } catch (e) {
+          console.warn("stored token decode failed", e);
+          localStorage.removeItem(STORAGE_KEY);
+        }
+      }
+
+      if (!code) {
+        showAuthView("認証前または初回アクセスです。");
+        return;
+      }
+
+      // 認可コードがある場合はトークン交換
+      debugAuth.textContent = "認可コードを受信しました: code=" + code + "\nトークン取得中...";
+      try {
+        const tokens = await exchangeCodeForToken(code);
+        saveTokens(tokens);
+        const idPayload = decodeJwt(tokens.id_token);
+        clearQueryString();
+        showAppView(idPayload, "ログインに成功しました。IDトークンを取得しています。");
+      } catch (e) {
+        console.error(e);
+        showAuthView("トークン取得に失敗しました: " + e.message);
+      }
+    })();
+  </script>
+</body>
+</html>
